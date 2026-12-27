@@ -1,0 +1,1 @@
+{"seed":42,"allocation":{"train":0.65,"validation":0.15,"calibration":0.1,"test":0.1},"thumbnail_correlation":0.995,"full_correlation":0.99}
