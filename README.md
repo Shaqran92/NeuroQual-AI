@@ -1,179 +1,219 @@
-# AI-Assisted 2D Quality Assurance for Point-of-Care Ultra-Low-Field MRI
+# NeuroQual-AI
 
-**Advanced working title:** Diagnostic-Utility-Aware Quality Assurance for Point-of-Care Ultra-Low-Field MRI: Physics-Based Simulation, Task-Driven Labels and Risk-Controlled Triage  
-**Department:** Software Engineering, MUET Shaheed Zulfiqar Ali Bhutto Campus, Khairpur  
-**Supervisor:** [Supervisor Name]
+**Brain MRI quality assessment with simulated artifacts and lightweight neural networks**
 
-| Member | Roll no. | Role | Responsibilities |
-|---|---|---|---|
-| Shaqran Hussain | withheld | Group Leader | Simulator, utility labels, data governance, evaluation protocol |
-| Sameer Ahmed | withheld | Assistant Group Leader | CNN models, calibration, conformal triage, Grad-CAM |
-| Inam Ali | withheld | Member | Preprocessing, generalization cohorts, latency, INT8/ONNX |
+[Quick start](#quick-start) · [Architecture](#architecture) · [Methodology](#methodology) · [Results](#results) · [Research guide](#research-guide) · [Roadmap](#roadmap)
 
----
+NeuroQual-AI investigates whether a model can detect degradation in a single brain MRI slice without seeing a clean reference. The project began with quality control for point-of-care, ultra-low-field MRI. The current experiments use conventional-field images with simulated artifacts.
 
-## 1. Summary
+**The main finding through Phase 7** is that a strong average score can hide systematic failures. The Residual CNN averaged **97.66% patient-weighted balanced accuracy** on synthetic validation images. Across three training seeds, it detected **1 to 33 of 89** severe bias-field cases. That gap motivates the artifact-specific evaluation below.
 
-Point-of-care ultra-low-field (ULF) MRI (about 0.064 T, e.g. Hyperfine Swoop) allows bedside brain imaging, but its low signal-to-noise ratio makes images vulnerable to motion, noise and field-of-view problems. Where no expert is present, an automatic check can tell the operator to re-scan before the patient leaves.
+> **Research use only.** These results measure agreement with synthetic quality labels. They do not establish diagnostic utility, scanner performance or clinical readiness. Independent testing on real ultra-low-field acquisitions and expert-rated scans remains open.
 
-This project builds a lightweight 2D slice-level quality classifier (GOOD / REJECT) trained on conventional-field brain MRI with simulated ULF-like degradations, plus risk-controlled triage (ACCEPT / REVIEW / REJECT), and measures how far the approach transfers to real ULF data.
+## Quick start
 
-## 2. Scope and honesty rules
+The simulator and labeling tests run without MRI datasets, model weights or a GPU. The commands below use PowerShell and the project's Python 3.14 environment.
 
-> **Scope.** Experiments use OASIS-1 (1.5 T) and BraTS 2023 (multi-institutional, 1.5 T and 3 T) with *synthetic* corruptions. Nothing has been validated on real ULF scanners or against radiologist ratings. No result may be read as clinical validity.
+```powershell
+git clone https://github.com/Shaqran92/NeuroQual-AI.git
+cd NeuroQual-AI/FYP-II
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -p "test_simulator.py"
+python -m unittest discover -s tests -p "test_quality_v2.py"
+```
 
-1. **No result is written in this README.** Every metric, table and figure must come from an executed notebook with saved output.
-2. A fix is marked **Verified** only after the notebook has run end to end and the output is saved. "Implemented" means the code exists but has not been checked.
-3. No hardcoded results, no silent fallbacks (a missing file raises an error), and every printed verdict depends on a computed value.
-4. All splits are by subject; thresholds, calibrators and normalisers are fitted on training or validation data only.
+The two suites contain 14 tests. To try one example, start Python in `FYP-II/` and paste the following code. It creates an artificial image, applies three levels of bias-field corruption and prints the quality score, label and limiting measurement.
 
-## 3. Status of the review fixes
+```python
+import sys
+import numpy as np
 
-Status values: **Implemented** (code written, not run), **Verified** (run, output saved), **Open** (not done).
+sys.path.insert(0, "src")
+from simulator import simulate
+from quality_v2 import score_v2
 
-| ID | Issue | Status | What must be shown to mark it Verified |
-|---|---|---|---|
-| E1-E3, E9 | Hand-typed results and pre-written conclusions | Implemented | Searching the notebooks for literal metric values finds nothing |
-| E4, E5 | Full training of all three models (about 30 epochs); Residual CNN present | Implemented | Training logs and saved checkpoints for each model |
-| E6, E15 | Same test slice IDs for all models; McNemar runs | Implemented | McNemar output on identical IDs |
-| E7, A3 | Simulator feeds the data | **Open until the dataset is regenerated** | Manifest shows the new corruptions and noise floor |
-| E8, A4 | Conformal triage (see 5.5) | Implemented | Empirical test miss rate vs target, with interval |
-| E10, A2 | Utility-based labels (see 5.3) | Implemented | Score-vs-severity table; threshold-sensitivity table |
-| E11 | One label coding: GOOD = 0, REJECT = 1 | Implemented | Single `assign_label` used by all notebooks |
-| E12, A1 | Noise-floor fix (see 5.2) | **Open until the dataset is regenerated** | Background-noise audit shows no BraTS/OASIS gap |
-| E13 | No silent fallbacks | Implemented | Wrong path raises an error |
-| E14 | Raw volume extraction code | Implemented | Run locally (see 9), manifest regenerated |
-| E16, E17 | Extra-cohort evaluation; manifest columns | Implemented | Manifest column check passes |
-| E18 | 1,000 bootstrap replicates; BCE vs focal | Implemented | Both results in output |
-| E19, A6 | OASIS to BraTS and BraTS to OASIS | Implemented | Both directions, also with mask-trained models |
-| A7 | **3+ seeds** | **Open** | Mean and spread over seeds |
-| A7 | **Simulator ablation** (image-domain vs k-space) to answer RQ1 | **Open** | Ablation table |
-| A6 | **Leave-site-out** on the 23 BraTS sites | **Open** | Per-site held-out results |
-| A5 | **Real-ULF probe** (LISA, ds006557) | **Open** | Results with limitations stated |
-| A8 | CPU latency (median, 95th percentile), INT8, ONNX | Implemented | Output saved |
-| A9 | Multi-task head (artifact type) | Open (optional) | |
+y, x = np.mgrid[-1:1:128j, -1:1:128j]
+mask = x**2 + y**2 < 0.65
+reference = mask * (0.55 + 0.20 * np.cos(24 * x) + 0.12 * np.sin(20 * y))
 
-## 4. Data governance (corrected)
+for level in (1, 2, 3):
+    observed, _ = simulate(reference, "demo", "bias", level)
+    result = score_v2(reference, observed, mask)
+    print(level, round(result["utility"], 3), result["proxy_label"], result["limiting_metric"])
+```
 
-**Sources**
-- **BraTS 2023 adult glioma (GLI), 1,251 subjects:** multi-institutional, 1.5 T and 3 T, skull-stripped and co-registered. Used: native T1 (t1n); T2w and T2-FLAIR are planned additions (Hyperfine scanners acquire T1, T2 and FLAIR). Tumour masks (`seg`) are used only to define a lesion region, never as quality labels. Site metadata allows leave-site-out testing.
-- **OASIS-1, 416 subjects / 436 sessions, T1 MPRAGE:** per the OASIS-1 fact sheet, each session provides raw individual scans (3-4 repeats), an averaged image, an atlas-registered gain-field-corrected image, a brain-masked version, and a tissue segmentation. Only the brain-masked version is skull-stripped. **State which version was used for the slices.** Raw scans keep realistic background noise.
-- **Extra cohorts:** BraTS-PED (99 subjects, 2,376 slices) and BraTS-MEN (89 subjects, 2,136 slices). They share the BraTS pipeline, so they test pathology and age, not scanner shift.
+Expected output with the released configuration
 
-**Slices:** 52,350 primary slices (128 x 128, float32), split 70.4 / 14.8 / 14.7 % by subject root (36,870 / 7,770 / 7,710 slices); binary test subset 5,397 slices (771 GOOD, 4,626 REJECT, severity 1 excluded). Repeat OASIS sessions stay in one partition.
+```text
+1 0.919 GOOD gain_score
+2 0.812 GOOD gain_score
+3 0.653 REJECT gain_score
+```
 
-**Excluded, and why**
+This example computes a reference-based training label. A trained classifier instead receives only the observed image.
 
-| Excluded | Reason |
-|---|---|
-| T1 post-contrast (t1c) | ULF bedside scanners do not use contrast |
-| Slices with under 15% brain area | Mostly background; would create trivial shortcuts |
-| Raw archives (about 50 GB) | Too large for Colab; processed slices kept instead |
-| Redundant repeat scans | Treated as one subject group to avoid pseudo-replication |
+## Architecture
 
-BraTS T2w and FLAIR are co-registered, so they are *not* excluded for misalignment; they are simply not yet used. OASIS-1 is Analyze (.hdr/.img), not DICOM.
+```mermaid
+flowchart TD
+    A[Authorized MRI volumes] --> B[Audit and group patients]
+    B --> C[Normalize and extract 128 x 128 slices]
+    C --> D[Simulate controls and artifacts]
+    C -->|Reference and foreground mask| E[Quality labeling v2.2]
+    D -->|Observed slice| E
+    D -->|Observed slice only| F[Image classifier]
+    E -->|Training targets| G[Fit and evaluate]
+    F -->|Predictions| G
+    G --> H[Patient-weighted and artifact-specific results]
+    D --> I[Spatial bias detector]
+    I --> J[Experimental review policy]
+    F -->|Compact CNN score| J
+```
 
-**Terms of use:** OASIS-1 and BraTS are used under their own data use terms (check each before sharing any slices; do not assume a Creative Commons licence).
+The three neural architectures are alternatives. The experimental bias detector augments the Compact CNN.
 
-## 5. Methods (corrected)
+| Model | Implementation | What was trained |
+| --- | --- | --- |
+| [Compact CNN](FYP-II/src/p5_cnn.py) | Four strided convolution blocks with 12, 24, 48 and 64 channels, global average pooling and a binary head | All layers |
+| [Residual CNN](FYP-II/src/p7_train.py) | Three downsampling stages with 12, 24 and 48 channels, residual blocks, batch normalization and SiLU | All 68,245 parameters |
+| [MobileNetV2](FYP-II/src/p7_mobile.py) | Grayscale replicated across RGB channels, ImageNet normalization and a frozen pretrained encoder | A 1,281-parameter linear head on 1,280 features |
+| [Bias detector](FYP-II/src/p7_ablation.py) | Gradient-boosted trees using intensity summaries and spatial measurements from an 8 × 8 grid | Bias-related rejects versus GOOD training images |
 
-### 5.1 Pipeline
-Reorient to RAS+, select slices (at least 15% brain area), robust percentile normalisation (0.5 / 99.5), resize to 128 x 128, add noise floor, apply degradations on the fly, label, split by subject.
+The [inference wrapper](FYP-II/src/p7_predict.py) checks checkpoint integrity and accepts a finite 128 × 128 image scaled to [0, 1]. Trained weights are excluded from Git.
 
-### 5.2 Noise floor (replaces the fixed sigma = 0.005)
-Add a Rician noise floor to **every** image, clean and degraded, with sigma drawn per image from a range matched to the measured OASIS background (your audit shows OASIS background std above 0.01), for example sigma0 ~ Uniform(0.005, 0.03). A fixed value would itself become a "constant noise = clean" shortcut. Degradation noise is added on top. Re-run the background-noise audit after regenerating the data; the BraTS-OASIS gap should disappear.
+## Methodology
 
-### 5.3 Degradations
-| Family | Implementation | Name to use |
-|---|---|---|
-| Motion | Split ky lines into segments; per segment apply a small translation (linear phase ramp in k-space) and, for rotation, rotate then re-transform; severity sets shift size and number of corrupted segments | Rigid motion ghosting |
-| (If kept) smooth phase modulation S(kx,ky)·exp(iα sin(...)) | Phase-encode ghosting; do **not** call it rigid motion |
-| Rician noise | Magnitude of image plus two Gaussian channels, calibrated to ULF SNR | Rician noise |
-| FOV truncation | Remove a fraction of the **brain bounding box** from one side | Anatomical FOV cut |
-| k-space truncation | Zero the outer k-space (low resolution, Gibbs ringing) | Resolution loss / Gibbs ringing (a k-space cut-off does not cause wrap-around; wrap-around comes from an undersampled FOV) |
-| Bias field | Smooth multiplicative coil sensitivity | RF bias field |
+### 1. Group patients before generating variants
 
-### 5.4 Labels (one definition only)
-Keep severity (0-3) for stratified reporting, but define the **label** from a continuous utility score:
+The [audit](FYP-II/docs/audit.md) examines patient overlap, repeated visits, duplicate images and conflicting assignments. Related slices and simulated derivatives inherit the same patient partition. BraTS GLI native T1 supplies the development cohort. OASIS is reserved for transfer analysis, while meningioma and pediatric cohorts remain in reserve.
 
-- `SSIM_brain`: mean local SSIM over the brain mask, with the mask taken from the **clean** image.
-- `ER_brain`: edge retention (Laplacian variance ratio inside the brain mask). It saturates for noise (noise raises Laplacian variance), so use it with SSIM and contrast loss, not alone.
-- `U = w1·SSIM_brain + w2·min(ER_brain, 1) + w3·contrast retention`; set the weights by a small validation experiment, not by fiat.
-- For BraTS, add **lesion-region** metrics (lesion CNR and ROI SSIM) from the tumour mask.
-- REJECT if `U < theta`; choose `theta` on validation data after a blinded visual check of about 100 random images by the group, and report a +/-0.05 sensitivity table.
-- BORDERLINE = a band of width delta around theta; excluded from binary training, analysed in the REVIEW zone.
+| BraTS GLI partition | Patient groups | Simulated images | Binary quality examples | Role |
+| --- | ---: | ---: | ---: | --- |
+| Training | 736 | 62,625 | 53,104 | Fit parameters |
+| Validation | 170 | 14,550 | 12,364 | Select checkpoints and investigate failures |
+| Calibration | 114 | 9,750 | 8,283 | Reserved for probability and threshold calibration |
+| Internal test | 113 | 9,300 | 7,900 | Reserved for evaluation after model selection |
 
-### 5.5 Risk-controlled triage (corrected)
-Let `p = P(REJECT | x)` from the calibrated model. Use calibration slices from validation subjects (one slice per subject, or subject-level resampling, because slices from one person are not exchangeable).
+The split is retrospective. Earlier pilot work involved some of these sources, including OASIS. The internal split does not represent an unseen hospital. See the [cohort boundaries](FYP-II/docs/protocol.md) and [complete dataset counts](FYP-II/docs/phase4.md).
 
-- **Accept threshold** (controls missed rejects): with `n` calibration REJECT scores sorted ascending, set `tau_accept` = the `floor(alpha·(n+1))`-th smallest score (0 if that index is 0). A new REJECT slice then falls below `tau_accept` with probability at most `alpha`.
-- **Reject threshold** (controls false rejections of good scans): with `m` calibration GOOD scores sorted ascending, set `tau_reject` = the `ceil((1-beta)·(m+1))`-th smallest score.
-- Zones: ACCEPT if `p < tau_accept`; REJECT if `p >= tau_reject`; otherwise REVIEW. If `tau_accept > tau_reject`, there is no REVIEW zone; set both to the same value and report it.
-- Report the **empirical** test miss rate (with an interval), the false-reject rate and the zone fractions next to alpha and beta. The guarantee is marginal and only holds under exchangeability; say so.
+### 2. Simulate eight degradation families
 
-### 5.6 McNemar
-`chi2 = (|b-c|-1)^2/(b+c)`, where `b` = model A correct and B wrong, `c` = the reverse, on identical test slice IDs.
+Each retained source plane produces **25 variants** comprising one noisy control and three severity levels for each family.
 
-## 6. Experiments
+| Family | Simulated change |
+| --- | --- |
+| Motion | Movement during acquisition |
+| Rician noise | Magnitude noise |
+| Fourier truncation | Loss of high-frequency information and ringing |
+| Resolution loss | Reduced spatial detail |
+| Bias field | Smooth intensity variation |
+| Field-of-view cropping | Missing peripheral anatomy |
+| Zipper | Narrow line interference |
+| Mixed | Combined degradations |
 
-| ID | Experiment | Notes |
-|---|---|---|
-| X1 | Main benchmark: 3 CNNs + 5 classical baselines on the full binary test set | BCE main, focal comparison; same full train and test sets for every model |
-| X2 | Per-family, per-severity, per-dataset tables | From saved predictions |
-| X3 | 3 seeds | Report mean and spread |
-| X4 | Simulator ablation: image-domain vs k-space; noise floor on/off | Answers RQ1 |
-| X5 | Label ablation: severity labels vs utility labels | Answers RQ2 |
-| X6 | Shortcut tests: metadata probes; model trained on masked input vs unmasked | Verdict computed, not typed |
-| X7 | OASIS to BraTS, BraTS to OASIS (also mask-trained variant) | Otherwise the background gap dominates |
-| X8 | Leave-site-out (23 BraTS sites) | |
-| X9 | Calibration (ECE) from real logits; triage on test | Section 5.5 |
-| X10 | Extra cohorts (PED, MEN), severity-1 excluded, sorted and stratified | |
-| X11 | Real ULF (LISA, ds006557) | Read LISA's QA label description first; qualitative if no labels |
-| X12 | CPU latency (median, 95th percentile), INT8, ONNX | No fixed millisecond "rule"; a QA check does not need one |
+The [simulator](FYP-II/src/simulator.py) uses deterministic seeds and [versioned settings](FYP-II/config/simulator.json). These are approximations derived from reconstructed magnitude images. The original scanner k-space is unavailable.
 
-Statistics: subject-clustered bootstrap with 1,000 replicates; paired tests on identical slice IDs.
+### 3. Derive quality labels independently of the artifact name
 
-## 7. Models
+The [v2.2 rule](FYP-II/docs/phase3_quality_v2.md) compares an observed slice with its clean reference inside a fixed foreground region. The global score combines structural similarity, edge retention and contrast retention. Two additional measurements penalize smooth intensity drift and narrow line errors that global averaging can hide.
 
-| Model | Parameters | Notes |
-|---|---|---|
-| CompactCustomCNN | printed by `count_parameters` (earlier code gave 248,929) | 4 conv stages, BatchNorm, LeakyReLU, global pooling, small head |
-| ResidualCNN | **print from the class; do not copy an old number** (the old code gave 627,169, the old table said 618,977) | 4 residual stages |
-| PretrainedMobileNetV2 | printed (about 2.22 M) | ImageNet weights, 1-to-3 channel replication |
+```text
+global score = 0.50 × masked SSIM + 0.30 × edge retention + 0.20 × contrast retention
+quality      = min(global score, spatial gain score, line score)
+```
 
-Do not copy any of these figures into a report without printing them from the run.
+| Score | Label | Binary training |
+| --- | --- | --- |
+| Above 0.80 | GOOD | Negative class |
+| 0.70 through 0.80, inclusive | BORDERLINE | Excluded |
+| Below 0.70 | REJECT | Positive class |
 
-## 8. Compute plan
-Training all three models for about 30 epochs on the full train set takes many hours on CPU; use Colab GPU (T4), save checkpoints to Drive after each epoch so a disconnected session can resume, and run seeds one at a time. Keep executed notebooks as the record.
+The reference, masks, patient ID, corruption parameters and artifact family are withheld from the image classifier. The simulator's severity level and the quality label answer different questions. A BORDERLINE reference label is also distinct from a model deciding to send an image for REVIEW.
 
-## 9. How to run
-1. **Extraction and dataset regeneration (local machine, raw volumes needed):** run the extraction section of Notebook 02 where the raw OASIS-1 and BraTS files are, then regenerate the manifest and slices with the noise floor and new corruptions. The raw archives are not in the Colab folder.
-2. **Colab:** upload `Google Colab/` (notebooks + `data/`), mount Drive, choose a T4 GPU, run Notebooks 01, 02, 03 in order, and save the executed notebooks.
-3. **Local:** `pip install torch torchvision numpy pandas scipy scikit-learn matplotlib nibabel`, then `jupyter lab`.
+### 4. Evaluate two separate outcomes
 
-## 10. Verification checklist before any number is quoted
-- [ ] Dataset regenerated; manifest has all columns the notebooks use
-- [ ] Background-noise audit shows no BraTS/OASIS gap
-- [ ] All three models trained; checkpoints and logs saved
-- [ ] All models evaluated on the same full test slice IDs
-- [ ] McNemar, bootstrap, calibration, triage outputs saved
-- [ ] 3 seeds, ablations X4-X6, cross-dataset X7, leave-site-out X8 done
-- [ ] Parameter counts printed from the code
-- [ ] README updated only from saved outputs
+- **Simulated stress.** The Phase 6 experiment compares simple and diverse artifact training on matched source slices. Controls and grade 1 are low stress. Grades 2 and 3 are high stress. Evaluation uses all 14,550 validation variants.
+- **Quality agreement.** The binary task predicts the v2.2 label on 12,364 validation images, including 8,210 GOOD and 4,154 REJECT images. The other 2,186 validation images are BORDERLINE.
 
-## 11. Open items
-1. Confirm the institution; fill in the supervisor name.
-2. Get supervisor approval for the advanced topic.
-3. Request LISA (Synapse) and OpenNeuro ds006557 access now.
-4. Verify every reference against its original source.
-5. Check OASIS-1 and BraTS data use terms before sharing data.
+[Patient-weighted balanced accuracy](FYP-II/src/p5_stats.py) gives each patient equal total weight across their images, then averages weighted sensitivity and specificity. Patient-level bootstrap intervals use 2,000 resamples. Variation across training seeds measures a different source of uncertainty.
 
----
+## Results
 
-## Appendix: what changed from the previous README
-- Status changed from "RESOLVED" to Implemented / Verified / Open with evidence required.
-- Fixed noise floor replaced by a randomised range; motion, truncation and wrap-around descriptions corrected.
-- One label definition (utility score), with threshold sensitivity.
-- Conformal formulas rewritten (accept threshold from REJECT scores, reject threshold from GOOD scores, subject-level calibration).
-- Added missing items: 3 seeds, simulator ablation, leave-site-out, mask-trained cross-dataset runs, compute plan, where extraction runs.
-- Corrected dataset notes (BraTS field strength, T2w co-registration, OASIS format and versions, licence wording) and removed copied parameter counts.
+**All 17 Phase 6–7 training runs completed.** Results below use validation data. Seed columns report patient-weighted balanced accuracy as percentages. The multi-seed experiments used a maximum of 30 epochs and early stopping after five epochs without sufficient improvement.
+
+### Simulated stress · Phase 6
+
+| Compact CNN training | Seed 17 | Seed 42 | Seed 73 | Mean |
+| --- | ---: | ---: | ---: | ---: |
+| Simple · three families | 79.53 | 79.40 | 77.80 | 78.91 |
+| Diverse · sampled from eight families | 91.41 | 92.22 | 92.01 | 91.88 |
+
+Diverse training improved validation performance by about **13 percentage points** on the shared panel. The planned independent-generator challenge remains pending.
+
+### Binary quality agreement · Phases 5–7
+
+| Model | Seed 17 | Seed 42 | Seed 73 | Mean |
+| --- | ---: | ---: | ---: | ---: |
+| Compact CNN | 97.03 | 97.25 | 97.50 | 97.26 |
+| Residual CNN | 97.00 | 97.88 | 98.09 | **97.66** |
+| Frozen MobileNetV2 + linear head | 95.41 | 95.46 | 95.54 | 95.47 |
+
+The [Phase 5 baselines](FYP-II/docs/phase5_results.md) scored 50.00% for the majority rule, 65.12% for the Laplacian threshold, 88.54% for logistic regression and 93.58% for the random forest. The neural model comparison is descriptive. The highest validation mean alone does not establish superiority on unseen data.
+
+### Failure analysis · Phase 7
+
+**Severe bias fields.** The Residual CNN's selected checkpoints detected 33, 1 and 26 of 89 cases for seeds 42, 17 and 73. The following paired study tested a separate spatial detector with the Compact CNN. Its automatic rejection threshold was selected using a reserved subset of training groups.
+
+| Compact CNN seed | Original hits / 89 | With spatial detector / 89 | Extra GOOD images rejected / 8,210 | Total flagged with REVIEW / 89 |
+| --- | ---: | ---: | ---: | ---: |
+| 42 | 7 | 34 | 39 | 59 |
+| 17 | 1 | 34 | 40 | 59 |
+| 73 | 10 | 36 | 37 | 59 |
+
+The exploratory review policy sent 311–321 of 12,364 images for review, depending on the seed. **30 severe cases remained undetected** for every seed. Flagged counts include both automatic rejections and referrals.
+
+**Shortcut learning.** A corner-only random forest scored 73.34%, showing that peripheral pixels contain predictive information. Swapping corners between different patients changed 36 of 12,364 Compact CNN decisions for seed 42. This measures sensitivity to one perturbation and cannot rule out other shortcuts.
+
+**Loss ablations.** On MobileNetV2 seed 42, standard weighted binary cross-entropy detected 3 severe bias cases at 95.46% balanced accuracy. Focal loss detected 4 at 95.13%, and eightfold bias-positive weighting detected 7 at 93.70%. Both alternatives reduced overall performance.
+
+See the [Phase 7 protocol](FYP-II/docs/phase7_protocol.md) and [detailed findings](FYP-II/docs/phase7_results.md) for the controls and trade-offs.
+
+## Research guide
+
+| Phase | Documentation | Code entry points |
+| --- | --- | --- |
+| 1–2 | [Protocol](FYP-II/docs/protocol.md) · [Data audit](FYP-II/docs/audit.md) | [Audit](FYP-II/audit.py) · [Verify splits](FYP-II/tests/verify.py) |
+| 3 | [Simulator](FYP-II/docs/phase3.md) · [Quality v2.2](FYP-II/docs/phase3_quality_v2.md) | [Simulation](FYP-II/src/simulator.py) · [Labeling](FYP-II/src/quality_v2.py) |
+| 4 | [Dataset generation](FYP-II/docs/phase4.md) | [Generate](FYP-II/src/p4_generate.py) · [Verify](FYP-II/src/p4_verify.py) |
+| 5 | [Study design](FYP-II/docs/phase5_design.md) · [Pilot results](FYP-II/docs/phase5_results.md) | [Design](FYP-II/src/p5_design.py) · [Evaluate](FYP-II/src/p5_evaluate.py) |
+| 6 | [Training](FYP-II/docs/phase6.md) · [Recovery](FYP-II/docs/phase6_recovery.md) | [Train](FYP-II/src/p6_train.py) · [Track](FYP-II/src/p6_progress.py) |
+| 7 | [Ablations and neural comparisons](FYP-II/docs/phase7_results.md) | [Train](FYP-II/src/p7_train.py) · [Report](FYP-II/src/p7_report.py) · [Check](FYP-II/tests/check_phase7.py) |
+
+### Reproducing the full study
+
+1. Read the [FYP-II setup guide](FYP-II/README.md) before running the audit. The scripts expect separately authorized source archives, legacy manifests and the original sibling directory layout.
+2. Review the [training dependencies](FYP-II/config/phase5_requirements.txt). The recorded environment used Windows, Python 3.14 and CPU PyTorch. The Phase 7 trainer uses Windows file locking. MobileNetV2 also requires a compatible torchvision installation and the [expected local pretrained weights](FYP-II/src/p7_mobile.py).
+3. Follow the phases in order. Generate and verify local manifests and shards before fitting models. Later integrity checks depend on prior run records. The public repository excludes scans, individual predictions, manifests, checkpoints and run caches.
+4. Keep calibration, test and transfer cohorts separate from model selection. Use the [planned evaluation protocol](FYP-II/docs/phase5_design.md) before opening reserved outcomes.
+
+The [original notebooks](notebooks/) and [historical changelog](README_WHAT_CHANGED.md) document FYP-I. Use the [v1.0.0 snapshot](https://github.com/Shaqran92/NeuroQual-AI/tree/v1.0.0) for that workflow and the [v2.0.0 snapshot](https://github.com/Shaqran92/NeuroQual-AI/tree/v2.0.0/FYP-II) for the Phase 1–7 source release.
+
+## Roadmap
+
+The following work is proposed. The order prioritizes independent evidence and preserves the existing evaluation plan.
+
+| Stage | Next question | Planned work |
+| --- | --- | --- |
+| 8–10 · Artifact robustness | Can we improve the weakest artifact family without excessive false rejection? | Audit failure cases, test bias-field estimation and compare spatial, frequency and multi-task models with matched ablations. |
+| 11–12 · Transfer | Do slice-level findings hold across volumes and real acquisitions? | Generate consistent neighboring slices, compare 2D and 2.5D inputs and prepare an independent expert-rated motion cohort. |
+| 13–14 · Calibration and testing | How often can the model decide automatically at a specified error rate? | Freeze models, calibrate review thresholds, run the independent challenge and evaluate reserved cohorts with patient-level uncertainty. |
+| 15–17 · Interpretation and deployment | Can reviewers inspect failures and run the model efficiently? | Test explanations, prototype a volume viewer and API, benchmark CPU inference and add deployment regression tests. |
+| 18 · Reporting | Which findings replicate and where do they fail? | Publish aggregate comparisons, failure cases, reproducibility instructions and a research manuscript. |
+
+## Project team
+
+Shaqran Hussain · Sameer Ahmed · Inam Ali
+
+Department of Software Engineering, Mehran University of Engineering and Technology, Shaheed Zulfiqar Ali Bhutto Campus, Khairpur
