@@ -1,0 +1,10 @@
+{
+  "phase":5, "seed":42, "positive":"REJECT", "excluded":["BORDERLINE","review_hold","reserve"],
+  "development":["train","validation"], "primary_metric":"patient-weighted balanced accuracy",
+  "bootstrap":{"unit":"patient_key","replicates":2000,"seed":42},
+  "classical":["majority","laplacian train ROC optimum either direction","balanced logistic","balanced random forest","border diagnostic forest"],
+  "forest":{"n_estimators":100,"max_depth":12,"min_samples_leaf":5,"class_weight":"balanced","random_state":42,"n_jobs":2},
+  "default_threshold":0.5,
+  "cnn":{"epochs":1,"batch":32,"learning_rate":0.001,"decay":0.0001,"threads":3,"volumes_per_block":8},
+  "confirmatory":{"branch":"synthetic robustness","seeds":[17,42,73],"max_epochs":30,"patience":5,"min_delta":0.001,"alpha":0.05,"beta":0.10}
+}
