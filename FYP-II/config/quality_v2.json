@@ -1,0 +1,8 @@
+{
+ "version":"quality-v2.2",
+ "gain_span_at_zero":1.2,
+ "stripe_excess_at_zero":0.35,
+ "min_line_pixels":20,
+ "theta":0.75,
+ "half_band":0.05
+}
