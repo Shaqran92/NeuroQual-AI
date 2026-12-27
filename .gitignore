@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints
+
+# PyTest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local data & heavy binaries (DO NOT COMMIT RAW MRI ARCHIVES)
+data/raw/
+data/interim/*.nii*
+data/interim/*.hdr
+data/interim/*.img
+data/pilot/*.nii*
+checkpoints/*.pt
+checkpoints/*.pth
+
+# OS
+.DS_Store
+Thumbs.db
